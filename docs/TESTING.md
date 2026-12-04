@@ -120,6 +120,12 @@ cargo test --test animation gpu:: -- --ignored --test-threads=1
 - `Info.plist` 新增 `UTExportedTypeDeclarations`（`dev.greenhats.koikari-reborn.save`，扩展名 `.koikari-save`）；`project.pbxproj` 注册 `SaveBackup.swift` 并通过对象引用与 target 注册检查；`GameMenus.swift` 加 fileExporter/fileImporter、覆盖导入确认弹窗与逐文件结果提示；`KoikariApp.swift` 暴露 `savesDirectory` 供面板使用。
 - **未验证**：真实 `.koikari-save` 文件在 macOS/iOS Files 面板里的选择器交互、跨设备/重装导入、同名覆盖确认流程以及进度文件在另一指纹资源包下的兼容行为；以上均为合成数据与文件系统层断言，不等于端到端 UI 或真实资源验收。
 
+## 存档边界修复（路线分页 / jump / 备份）
+
+- **女主线空槽 / 满员跨线**：`SavePagePolicy` 规定保存模式下空槽只出现在当前路线页并可写入；读档仍按记录路线分页。若 23 个手动槽全被其他路线占满且当前线无自有槽，才开放「覆盖其他路线占用槽位」逃生口（覆盖后改属当前路线）。覆盖 `tests/reading_ui.swift`。
+- **剧情树 jump**：`ensure_jump_allowed` 先于槽位 9 写入；锁定/未知目标不得覆盖自动进度。阻塞/标题/终局/回放不写恢复快照。`tests/scenario.rs` 与 Apple FFI `ffi_locked_jump_does_not_clobber_autosave_before_validation`。
+- **备份**：拒绝 `slot-01` 等非精确文件名；导出超 256 MiB 报错而非静默截断；导入拒绝符号链接覆盖；导入后 `flush` 合并进度并刷新鉴赏/剧情树。
+
 ## 可公开复现的检查
 
 不需要原作资源：

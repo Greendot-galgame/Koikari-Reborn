@@ -150,7 +150,8 @@ struct SaveSlot: Decodable, Identifiable {
   var id: Int { slot }
   var name: String { slot == 9 ? "自动进度" : "手动槽位 \(slot)" }
   /// Page this save belongs to: the recorded route index, or 0 (共通线) when
-  /// absent or unknown.
+  /// absent or unknown. Empty slots also report 0 — they are shared capacity
+  /// and `SavePagePolicy` decides which route page may claim them while saving.
   var page: Int { route ?? 0 }
   enum CodingKeys: String, CodingKey {
     case slot, exists, compatible, pages, speaker, text, error
@@ -1051,13 +1052,27 @@ struct AudioFailurePolicy {
       return false
     }
   }
-  /// Jump to an unlocked story node or a walked branch. The engine autosaves
-  /// first (slot 9), then resets to a clean non-replay run of that target.
+  /// Jump to an unlocked story node or a walked branch. The engine validates
+  /// the target before touching autosave, then replaces the run; Swift updates
+  /// slot 9 afterward so the dialog's "自动进度会更新" promise holds only on
+  /// success.
   func jumpToEvent(_ event: Int) {
     _ = action("jump:event:\(event)")
   }
   func jumpToChoice(selection: Int, choice: Int) {
     _ = action("jump:choice:\(selection):\(choice)")
+  }
+
+  /// After a `.koikari-save` import, refresh the slot catalog and merge any
+  /// fingerprint-matching progress files into the live host so CG / 回想 /
+  /// 剧情树 see the imported unlocks without waiting for a later flush.
+  func applyImportedBackup() {
+    reloadSaves()
+    guard handle != nil else { return }
+    _ = action("flush")
+    _ = reloadCollection(replay: false)
+    _ = reloadCollection(replay: true)
+    if flowTree != nil { _ = reloadFlowTree() }
   }
   // Reads owned bytes on the main actor; the bounded thumbnail worker decodes off-thread.
   // Neither thumbnails nor their failures invoke a story action or change the CG preview.
