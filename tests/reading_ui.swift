@@ -203,10 +203,47 @@ import Foundation
       "Empty slots may receive a save from any current route")
     check(
       SavePagePolicy.canReceiveSave(exists: true, recordedPage: 2, currentRoute: 2),
-      "Occupied slots may be overwritten only on their own route")
+      "Occupied slots may be overwritten on their own route")
     check(
       !SavePagePolicy.canReceiveSave(exists: true, recordedPage: 1, currentRoute: 2),
-      "Occupied slots on another line never offer Save")
+      "Occupied slots on another line stay locked while capacity remains")
+    check(
+      SavePagePolicy.canReceiveSave(
+        exists: true, recordedPage: 1, currentRoute: 2, allowForeignOverwrite: true),
+      "Foreign occupied slots become writable only when capacity is exhausted")
+
+    let fullForeign: [SavePagePolicy.Occupancy] = (0..<23).map { _ in
+      .init(exists: true, recordedPage: 0)
+    }
+    check(
+      SavePagePolicy.needsForeignOverwrite(manual: fullForeign, currentRoute: 1),
+      "A heroine route with every slot held by the common line needs a foreign claim")
+    check(
+      !SavePagePolicy.needsForeignOverwrite(
+        manual: fullForeign + [.init(exists: false, recordedPage: 0)], currentRoute: 1),
+      "An empty slot removes the need to claim foreign capacity")
+    check(
+      !SavePagePolicy.needsForeignOverwrite(
+        manual: [.init(exists: true, recordedPage: 1)], currentRoute: 1),
+      "An own-route occupied slot is enough writable capacity")
+    check(
+      SavePagePolicy.appearsOnPage(
+        exists: true, recordedPage: 0, selectedPage: 1, currentRoute: 1, saving: true,
+        allowForeignOverwrite: true),
+      "Starved save mode lists foreign occupied slots on the pinned page")
+    check(
+      !SavePagePolicy.appearsOnPage(
+        exists: true, recordedPage: 0, selectedPage: 1, currentRoute: 1, saving: true,
+        allowForeignOverwrite: false),
+      "Normal save mode still hides foreign occupied slots")
+    check(
+      SavePagePolicy.isForeignClaim(
+        exists: true, recordedPage: 0, currentRoute: 1, allowForeignOverwrite: true),
+      "Foreign claims are labeled only while the escape hatch is open")
+    check(
+      !SavePagePolicy.isForeignClaim(
+        exists: true, recordedPage: 1, currentRoute: 1, allowForeignOverwrite: true),
+      "Same-route occupied slots are never foreign claims")
 
     print("\(assertions) reading UI policy/layout assertions passed (no rendered UI)")
   }

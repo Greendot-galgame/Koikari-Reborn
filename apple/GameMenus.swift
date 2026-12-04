@@ -580,12 +580,32 @@ struct SaveManager: View {
     let highest = manual.map(\.page).max() ?? 0
     return max(declared, highest + 1)
   }
+  /// When every manual slot is full and none belongs to the current route,
+  /// save mode may claim a foreign occupied slot (overwrite moves it here).
+  private var allowForeignOverwrite: Bool {
+    saving
+      && SavePagePolicy.needsForeignOverwrite(
+        manual: manual.map { .init(exists: $0.exists, recordedPage: $0.page) },
+        currentRoute: currentRoute)
+  }
   private var pagedManual: [SaveSlot] {
     manual.filter {
       SavePagePolicy.appearsOnPage(
         exists: $0.exists, recordedPage: $0.page, selectedPage: selectedPage,
-        currentRoute: currentRoute, saving: saving)
+        currentRoute: currentRoute, saving: saving,
+        allowForeignOverwrite: allowForeignOverwrite)
     }
+  }
+  private var ownPagedManual: [SaveSlot] {
+    pagedManual.filter { !isForeignClaim($0) }
+  }
+  private var foreignPagedManual: [SaveSlot] {
+    pagedManual.filter { isForeignClaim($0) }
+  }
+  private func isForeignClaim(_ slot: SaveSlot) -> Bool {
+    SavePagePolicy.isForeignClaim(
+      exists: slot.exists, recordedPage: slot.page, currentRoute: currentRoute,
+      allowForeignOverwrite: allowForeignOverwrite)
   }
 
   var body: some View {
@@ -603,8 +623,7 @@ struct SaveManager: View {
       .onDisappear { game.endSavePreviews() }
       .onChange(of: phase) { if $0 == .active { game.reloadSaves() } }
       .confirmationDialog(
-        saving ? "覆盖 \(pending?.name ?? "存档")？" : "读取 \(pending?.name ?? "存档")，将替换当前进度？",
-        isPresented: $confirm, titleVisibility: .visible
+        saveConfirmTitle, isPresented: $confirm, titleVisibility: .visible
       ) {
         Button(saving ? "覆盖保存" : "读取", role: saving ? .destructive : nil) {
           if let pending {
@@ -651,6 +670,17 @@ struct SaveManager: View {
       } message: {
         Text(importingReport ?? "")
       }
+  }
+
+  private var saveConfirmTitle: String {
+    if !saving {
+      return "读取 \(pending?.name ?? "存档")，将替换当前进度？"
+    }
+    if let pending, isForeignClaim(pending) {
+      let owner = game.routeTitle(pending.page)
+      return "覆盖其他路线「\(owner)」的\(pending.name)？该槽位将改属\(game.routeTitle(currentRoute))。"
+    }
+    return "覆盖 \(pending?.name ?? "存档")？"
   }
 
   private func runImport(_ url: URL) {
@@ -714,19 +744,21 @@ struct SaveManager: View {
               VStack(alignment: .leading, spacing: 10) {
                 Text("手动存档").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                 if pageCount > 1 { routeStrip }
-                if pagedManual.isEmpty {
+                if allowForeignOverwrite {
+                  Text("手动槽位已满。可覆盖其他路线的槽位，覆盖后该槽改属当前路线。")
+                    .font(.callout).foregroundStyle(GameTheme.warning)
+                    .accessibilityIdentifier("save-capacity-warning")
+                }
+                if ownPagedManual.isEmpty && foreignPagedManual.isEmpty {
                   Text("这一页还没有存档。").font(.callout).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .center).padding(.vertical, 24)
-                } else if wide {
-                  VStack(spacing: 12) {
-                    ForEach(pagedManual) { slot in card(slot, width: width) }
-                  }
                 } else {
-                  LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 260), spacing: 12, alignment: .top)],
-                    spacing: 12
-                  ) {
-                    ForEach(pagedManual) { slot in card(slot, width: width) }
+                  slotList(ownPagedManual, width: width, wide: wide)
+                  if !foreignPagedManual.isEmpty {
+                    Text("其他路线占用的槽位")
+                      .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                      .padding(.top, 8)
+                    slotList(foreignPagedManual, width: width, wide: wide)
                   }
                 }
               }
@@ -776,8 +808,29 @@ struct SaveManager: View {
         if saving, page != currentRoute { selectedPage = currentRoute }
       }
       if saving {
-        Text("当前正在\(game.routeTitle(currentRoute))，新存档只能保存在这一页。")
-          .font(.caption).foregroundStyle(.secondary)
+        Text(
+          allowForeignOverwrite
+            ? "当前正在\(game.routeTitle(currentRoute))；槽位已满时可覆盖其他路线占用的槽位。"
+            : "当前正在\(game.routeTitle(currentRoute))，新存档只能保存在这一页。"
+        )
+        .font(.caption).foregroundStyle(.secondary)
+      }
+    }
+  }
+
+  @ViewBuilder private func slotList(_ slots: [SaveSlot], width: CGFloat, wide: Bool) -> some View {
+    if slots.isEmpty {
+      EmptyView()
+    } else if wide {
+      VStack(spacing: 12) {
+        ForEach(slots) { slot in card(slot, width: width) }
+      }
+    } else {
+      LazyVGrid(
+        columns: [GridItem(.adaptive(minimum: 260), spacing: 12, alignment: .top)],
+        spacing: 12
+      ) {
+        ForEach(slots) { slot in card(slot, width: width) }
       }
     }
   }
@@ -816,6 +869,10 @@ struct SaveManager: View {
         }
       }
       VStack(alignment: .leading, spacing: 8) {
+        if isForeignClaim(slot) {
+          Text("现属\(game.routeTitle(slot.page)) · 覆盖后改属\(game.routeTitle(currentRoute))")
+            .font(.caption.weight(.semibold)).foregroundStyle(GameTheme.warning)
+        }
         if slot.compatible {
           Text(
             slot.text.isEmpty
@@ -844,9 +901,10 @@ struct SaveManager: View {
         Spacer()
         if saving && slot.slot != 9
           && SavePagePolicy.canReceiveSave(
-            exists: slot.exists, recordedPage: slot.page, currentRoute: currentRoute)
+            exists: slot.exists, recordedPage: slot.page, currentRoute: currentRoute,
+            allowForeignOverwrite: allowForeignOverwrite)
         {
-          Button("保存") {
+          Button(isForeignClaim(slot) ? "覆盖占用" : "保存") {
             if slot.exists {
               pending = slot
               confirm = true
