@@ -103,6 +103,30 @@ enum FastForwardPolicy {
   }
 }
 
+/// Route-paged manual saves. Occupied slots stay on the page of the route
+/// recorded inside the file; empty slots are shared capacity and only appear on
+/// the route currently being played while saving, so heroine-route progress can
+/// still claim a free slot without scattering onto another line's page.
+enum SavePagePolicy {
+  /// Whether a manual slot belongs in the list for `selectedPage`.
+  static func appearsOnPage(
+    exists: Bool, recordedPage: Int, selectedPage: Int, currentRoute: Int, saving: Bool
+  ) -> Bool {
+    if saving && !exists {
+      return selectedPage == currentRoute
+    }
+    return recordedPage == selectedPage
+  }
+
+  /// Whether the Save control may target this manual slot for `currentRoute`.
+  /// Empty slots are writable from any route page that is currently pinned;
+  /// occupied slots keep their recorded route and cannot be overwritten from
+  /// another line.
+  static func canReceiveSave(exists: Bool, recordedPage: Int, currentRoute: Int) -> Bool {
+    !exists || recordedPage == currentRoute
+  }
+}
+
 /// Auto-advance pacing. The configured delay is applied after the current page
 /// is fully revealed (and its voice finished). It is a pure dwell time, unlike
 /// fast-forward which speeds through pages.

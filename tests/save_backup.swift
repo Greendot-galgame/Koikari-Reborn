@@ -74,10 +74,18 @@ import Foundation
       precondition(version == 99)
     }
 
+    // Leading-zero / padded slot names must not slip past the exact naming guard.
+    precondition(!SaveBackup.validName("slot-01.json"))
+    precondition(!SaveBackup.validName("slot-001.json"))
+    precondition(SaveBackup.validName("slot-1.json"))
+    precondition(SaveBackup.validName("slot-24.json"))
+    precondition(!SaveBackup.validName("slot-25.json"))
+
     // A backup whose entries are all invalid names still fails cleanly.
     let junkFiles: [[String: Any]] = [
       ["name": "../escape.json", "data": Data("x".utf8).base64EncodedString()],
       ["name": "slot-99.json", "data": Data("x".utf8).base64EncodedString()],
+      ["name": "slot-01.json", "data": Data("x".utf8).base64EncodedString()],
       ["name": "progress-short.json", "data": Data("x".utf8).base64EncodedString()],
     ]
     let junkManifest: [String: Any] = [

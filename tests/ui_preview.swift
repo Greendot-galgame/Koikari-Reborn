@@ -103,6 +103,7 @@
       savePreviewGeneration = UUID()
     }
     func reloadSaves() { clearSaveThumbnails() }
+    func applyImportedBackup() { reloadSaves() }
     /// Display title for a save page index, mirroring the production helper:
     /// 0 is the common route, anything else falls back to a positional label.
     func routeTitle(_ index: Int) -> String {

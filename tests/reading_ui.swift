@@ -167,6 +167,47 @@ import Foundation
       ReadingLayout.panelWidth(sceneWidth: 1280, dialogueScale: 1)
         == ReadingLayout.panelWidth(sceneWidth: 1280, dialogueScale: 1),
       "Dialogue geometry is a pure function of canvas and user preference")
+
+    // Route-paged manual saves: empty slots are shared capacity on the current
+    // route page while saving; occupied slots stay on their recorded page.
+    check(
+      SavePagePolicy.appearsOnPage(
+        exists: false, recordedPage: 0, selectedPage: 1, currentRoute: 1, saving: true),
+      "Empty slots appear on the heroine-route page while saving")
+    check(
+      !SavePagePolicy.appearsOnPage(
+        exists: false, recordedPage: 0, selectedPage: 0, currentRoute: 1, saving: true),
+      "Empty slots do not appear on another line while the picker is pinned")
+    check(
+      SavePagePolicy.appearsOnPage(
+        exists: false, recordedPage: 0, selectedPage: 0, currentRoute: 0, saving: true),
+      "Empty slots still appear on the common-route page")
+    check(
+      SavePagePolicy.appearsOnPage(
+        exists: false, recordedPage: 0, selectedPage: 0, currentRoute: 1, saving: false),
+      "Load mode still lists empty slots on page 0 via their recorded page")
+    check(
+      !SavePagePolicy.appearsOnPage(
+        exists: false, recordedPage: 0, selectedPage: 1, currentRoute: 1, saving: false),
+      "Load mode does not invent empty slots onto heroine pages")
+    check(
+      SavePagePolicy.appearsOnPage(
+        exists: true, recordedPage: 1, selectedPage: 1, currentRoute: 0, saving: false),
+      "Occupied heroine-route saves stay reachable when loading")
+    check(
+      !SavePagePolicy.appearsOnPage(
+        exists: true, recordedPage: 1, selectedPage: 0, currentRoute: 0, saving: true),
+      "Occupied heroine-route saves do not appear on the common page while saving")
+    check(
+      SavePagePolicy.canReceiveSave(exists: false, recordedPage: 0, currentRoute: 2),
+      "Empty slots may receive a save from any current route")
+    check(
+      SavePagePolicy.canReceiveSave(exists: true, recordedPage: 2, currentRoute: 2),
+      "Occupied slots may be overwritten only on their own route")
+    check(
+      !SavePagePolicy.canReceiveSave(exists: true, recordedPage: 1, currentRoute: 2),
+      "Occupied slots on another line never offer Save")
+
     print("\(assertions) reading UI policy/layout assertions passed (no rendered UI)")
   }
 }

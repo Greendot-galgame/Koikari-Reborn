@@ -581,7 +581,11 @@ struct SaveManager: View {
     return max(declared, highest + 1)
   }
   private var pagedManual: [SaveSlot] {
-    manual.filter { $0.page == selectedPage }
+    manual.filter {
+      SavePagePolicy.appearsOnPage(
+        exists: $0.exists, recordedPage: $0.page, selectedPage: selectedPage,
+        currentRoute: currentRoute, saving: saving)
+    }
   }
 
   var body: some View {
@@ -654,7 +658,9 @@ struct SaveManager: View {
     defer { if accessed { url.stopAccessingSecurityScopedResource() } }
     do {
       let written = try SaveBackup.import(from: url, to: game.savesDirectory)
-      game.reloadSaves()
+      // Slot catalog alone is not enough: progress-* files live on disk until
+      // the host merges them, so CG/回想/剧情树 would stay stale otherwise.
+      game.applyImportedBackup()
       importingReport = "已导入 \(written.count) 个存档文件：\(written.joined(separator: "、"))。"
     } catch {
       importingReport = "导入失败：\(error.localizedDescription)"
@@ -836,7 +842,10 @@ struct SaveManager: View {
           Text("第 \(slot.pages) 页").font(.caption).foregroundStyle(.secondary)
         }
         Spacer()
-        if saving && slot.slot != 9 && slot.page == currentRoute {
+        if saving && slot.slot != 9
+          && SavePagePolicy.canReceiveSave(
+            exists: slot.exists, recordedPage: slot.page, currentRoute: currentRoute)
+        {
           Button("保存") {
             if slot.exists {
               pending = slot

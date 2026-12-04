@@ -37,7 +37,7 @@ flowchart LR
 | [GameMenus.swift](../apple/GameMenus.swift) | 共享页头的存读档卡片、回看/完整文字切换、CG/回想网格及文档页；保留确认、禁用条件和原有引擎命令，预览可独立渲染真实视图 |
 | [GalleryThumbnails.swift](../apple/GalleryThumbnails.swift) | 仅处理独立图片字节，不持有 Host；主线程按需取数据、后台串行解码、重复请求合并与有界 LRU；资源切换/关闭清理队列与缓存，视图另用代际标记拒绝旧图片 |
 | [SaveThumbnails.swift](../apple/SaveThumbnails.swift) | 主线程取得精确存档版本的不可变租约，仅把 Scene + Arc\<Store\> 的所有权交给后台；独占渲染后在同一 worker 释放租约，输出字节用原始长度释放；不传递活跃 Host |
-| [ReadingPolicy.swift](../apple/ReadingPolicy.swift) | 可无资源测试的隐藏界面资格、输入意图和阅读布局；隐藏不修改引擎的消息可见性 |
+| [ReadingPolicy.swift](../apple/ReadingPolicy.swift) | 可无资源测试的隐藏界面资格、输入意图、阅读布局与路线分页存档归属；隐藏不修改引擎的消息可见性 |
 | [OriginalUI.swift](../apple/OriginalUI.swift) | 从当前连接的 Store 加载两个可选标题图片；FFI 名称白名单与解压后 8 MiB 上限，ImageIO 解码前检查单帧、边长 4096 和 4M 像素上限；连接切换替换整组图片，无素材时回退原生 UI |
 | `apple/GameVideo.swift`, `CreditsView.swift` | 原生视频生命周期及片尾显示 |
 | `apple/AssetImport.swift`, `AssetLocation.swift` | 可取消导入、相对资源标识及旧路径迁移 |
@@ -71,6 +71,12 @@ Swift 的按需读取闭包只在主线程执行；复制后的独立数据才�
 iOS 游玩菜单由稳定的根视图呈现原生 sheet，而不是挂在随故事快照刷新、布局适配变化的临时系统 Menu 上。菜单视图只接收必要的值和动作回调，不继承背景工具栏的 `modalOpen` 禁用状态。打开操作同步暂停剧情时钟、媒体和快进；图片仍可绘制冻结的场景。
 
 [ReadingPolicy.swift](../apple/ReadingPolicy.swift) 中的 `GameplayMenuPresentation` 区分关闭、已呈现、正在关闭三种阶段。选择操作只入队，保持暂停直到系统触发 `onDismiss`，再执行真实目标路由；目标弹层标记先设置，之后才同步暂停状态，避免中间恢复一帧剧情。静音/重播语音在关闭菜单门控后分发，仍服从独立的前后台和系统中断策略。重复选择/关闭回调不重复执行动作，取消不会执行动作，关闭期间新出现的错误、导入或其他弹层会取消待处理选择。存档列表读取失败不同时打开存档页和错误提示。
+
+## 路线分页存档与剧情树跳转边界
+
+手动槽位 1–8、10–24 按存档内记录的 `route` 分页：缺省/`nil` 与共通线同为第 0 页；槽位 9 专属自动进度，保存页不提供覆盖按钮。空槽没有路线记录，属于共享容量：`SavePagePolicy` 只在「保存模式且页签钉在当前路线」时把空槽列到该页，读档模式不把空槽伪装成某条路线的已有档。已占用槽位留在其记录路线页，跨线不可覆盖；保存模式下页签不可切到其他路线。
+
+剧情树 `jump` 必须先 `ensure_jump_allowed`（锁定/未知目标直接失败），成功校验后才可把当前可保存进度写入槽位 9 作为中途失败的恢复快照；标题、终局、回放或脚本阻塞状态不写该快照。跳转成功后由 Swift 按对话框约定更新自动进度到新位置；失败不得留下半截覆盖。回放中禁止一切存档写入。`.koikari-save` 导入写回磁盘后须 `flush` 合并同指纹进度并刷新鉴赏/剧情树，文件名必须与 `slot-N.json` / 64 位 hex 进度名完全一致，拒绝符号链接覆盖与静默截断的超大导出。
 
 ## 存档缩略图边界
 
