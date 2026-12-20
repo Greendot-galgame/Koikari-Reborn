@@ -406,19 +406,10 @@ impl Engine {
     pub fn flow_tree(&self) -> crate::events::FlowTree {
         self.database.flow_tree(&self.state.progress)
     }
-    /// Enter the story at a tree node the player has already unlocked.
-    ///
-    /// `Event(index)` starts a fresh, non-replay run of `events[index]`, exactly
-    /// like `start()` but at a later chapter. `Choice { selection, choice }`
-    /// jumps into the event that hosts that selection and immediately takes the
-    /// chosen branch, so `sl_endselect`/`sl_join`/`selected` are all produced by
-    /// real script execution and `validate_state` stays satisfied.
-    ///
-    /// In both cases the current run is replaced: `progress` (CG/endings/`sf.*`)
-    /// is kept, the checkpoint history is cleared, and the result is a normal
-    /// playable state — not a replay — so saves and endings work as usual.
-    /// Callers should snapshot the current state to the autosave slot first.
-    pub fn start_from(&mut self, target: crate::events::FlowTarget) -> Result<()> {
+    /// Validate a story-tree jump without mutating state or touching saves.
+    /// Hosts must call this before snapshotting autosave so a locked/unknown
+    /// target cannot clobber slot 9.
+    pub fn ensure_jump_allowed(&self, target: crate::events::FlowTarget) -> Result<()> {
         if self.state.flow.replay {
             return Err("cannot enter the story tree during replay".into());
         }
@@ -434,6 +425,55 @@ impl Engine {
                 if !unlocked {
                     return Err("story event is locked".into());
                 }
+            }
+            crate::events::FlowTarget::Choice { selection, choice } => {
+                let row = self
+                    .database
+                    .selections
+                    .get(selection)
+                    .ok_or("unknown story selection")?;
+                if choice >= row.text.len() || row.destinations.get(choice).is_none() {
+                    return Err("story branch out of range".into());
+                }
+                let walked = self
+                    .state
+                    .progress
+                    .variables
+                    .get(&format!("selection:{selection}:{choice}"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                // Only a branch the player actually took may be re-entered
+                // directly; an unread branch of a visited event stays locked so
+                // the picker cannot skip past unexplored choices.
+                if !walked {
+                    return Err("story branch is locked".into());
+                }
+                self.database
+                    .index(&row.script)
+                    .ok_or("selection hosts an unknown event")?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Enter the story at a tree node the player has already unlocked.
+    ///
+    /// `Event(index)` starts a fresh, non-replay run of `events[index]`, exactly
+    /// like `start()` but at a later chapter. `Choice { selection, choice }`
+    /// jumps into the event that hosts that selection and immediately takes the
+    /// chosen branch, so `sl_endselect`/`sl_join`/`selected` are all produced by
+    /// real script execution and `validate_state` stays satisfied.
+    ///
+    /// In both cases the current run is replaced: `progress` (CG/endings/`sf.*`)
+    /// is kept, the checkpoint history is cleared, and the result is a normal
+    /// playable state — not a replay — so saves and endings work as usual.
+    /// Callers that persist a recovery snapshot must validate with
+    /// `ensure_jump_allowed` first; a successful jump then updates autosave to
+    /// the new position (UI: 自动进度会更新), not the pre-jump recovery copy.
+    pub fn start_from(&mut self, target: crate::events::FlowTarget) -> Result<()> {
+        self.ensure_jump_allowed(target)?;
+        match target {
+            crate::events::FlowTarget::Event(index) => {
                 self.checkpoints.clear();
                 let progress = self.state.progress.clone();
                 let sequence = self.state.flow.video_sequence;
@@ -454,22 +494,6 @@ impl Engine {
                     .get(selection)
                     .ok_or("unknown story selection")?
                     .clone();
-                if choice >= row.text.len() || row.destinations.get(choice).is_none() {
-                    return Err("story branch out of range".into());
-                }
-                let walked = self
-                    .state
-                    .progress
-                    .variables
-                    .get(&format!("selection:{selection}:{choice}"))
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                // Only a branch the player actually took may be re-entered
-                // directly; an unread branch of a visited event stays locked so
-                // the picker cannot skip past unexplored choices.
-                if !walked {
-                    return Err("story branch is locked".into());
-                }
                 let event = self
                     .database
                     .index(&row.script)

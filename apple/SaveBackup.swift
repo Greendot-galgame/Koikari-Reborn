@@ -19,6 +19,7 @@ enum SaveBackup {
     case missingFiles
     case entryName(String)
     case entrySize(String)
+    case symlink(String)
     case empty
 
     var errorDescription: String? {
@@ -28,15 +29,18 @@ enum SaveBackup {
       case .missingFiles: return "存档备份内容为空或未包含任何可导入的文件。"
       case .entryName(let name): return "存档备份包含非法文件名 \(name)。"
       case .entrySize(let name): return "存档备份中的 \(name) 超过允许大小。"
+      case .symlink(let name): return "拒绝覆盖存档目录中的符号链接 \(name)。"
       case .empty: return "当前没有可导出的存档或进度。"
       }
     }
   }
 
-  /// Name of a file allowed inside the backup. Must match `save.rs`'s naming.
-  private static func validName(_ name: String) -> Bool {
-    if name.hasPrefix("slot-") {
-      guard let number = Int(name.dropFirst(5).dropLast(5)) else { return false }
+  /// Name of a file allowed inside the backup. Must match `save.rs`'s naming
+  /// exactly — no leading zeros (`slot-01.json`), no path separators.
+  static func validName(_ name: String) -> Bool {
+    if name.hasPrefix("slot-"), name.hasSuffix(".json") {
+      let middle = String(name.dropFirst(5).dropLast(5))
+      guard let number = Int(middle), String(number) == middle else { return false }
       return (1...24).contains(number)
     }
     if name.hasPrefix("progress-") && name.hasSuffix(".json") {
@@ -106,7 +110,8 @@ enum SaveBackup {
       let url = saves.appendingPathComponent(name)
       guard let data = try? Data(contentsOf: url), !data.isEmpty else { continue }
       total += data.count
-      guard total <= 256 * 1024 * 1024 else { continue }
+      // Fail loudly instead of silently truncating the backup mid-directory.
+      guard total <= 256 * 1024 * 1024 else { throw Failure.entrySize(name) }
       files.append(Entry(name: name, data: data))
     }
     guard !files.isEmpty else { throw Failure.empty }
@@ -137,6 +142,12 @@ enum SaveBackup {
         entry.data.count <= 4 * 1024 * 1024
       else { continue }
       let path = saves.appendingPathComponent(entry.name)
+      // Match Rust atomic_write: never replace a symlink inside save storage.
+      if let values = try? path.resourceValues(forKeys: [.isSymbolicLinkKey]),
+        values.isSymbolicLink == true
+      {
+        throw Failure.symlink(entry.name)
+      }
       try entry.data.write(to: path, options: .atomic)
       written.append(entry.name)
     }

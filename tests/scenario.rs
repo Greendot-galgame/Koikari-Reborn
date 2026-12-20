@@ -159,14 +159,16 @@ fn story_tree_jumps_to_events_and_branches_with_real_state() {
         );
         // The common-route head is always open (jumping to it restarts the
         // story); branch entries stay locked until walked or their event read.
+        assert!(engine.ensure_jump_allowed(FlowTarget::Event(0)).is_ok());
         assert!(engine.start_from(FlowTarget::Event(0)).is_ok());
         engine.start().unwrap(); // reset the fresh Event(0) run back to intro
-        assert!(engine
-            .start_from(FlowTarget::Choice {
-                selection: 0,
-                choice
-            })
-            .is_err());
+        let locked = FlowTarget::Choice {
+            selection: 0,
+            choice,
+        };
+        // Validation must fail before any caller would snapshot autosave.
+        assert!(engine.ensure_jump_allowed(locked).is_err());
+        assert!(engine.start_from(locked).is_err());
         // Play through the branch once so both the event and the branch unlock.
         engine.start().unwrap();
         engine.choose(choice).unwrap();

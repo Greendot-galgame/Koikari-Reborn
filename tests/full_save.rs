@@ -442,6 +442,105 @@ fn ffi_rejects_every_save_slot_during_scene_replay_but_still_loads() {
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 #[test]
+fn ffi_locked_jump_does_not_clobber_autosave_before_validation() {
+    use koikari_reborn::ffi::*;
+    use std::ffi::CString;
+    let assets = common::game(
+        r#"
+@SL_StartSelect num=0
+@s
+*SLP_0_0
+@SL_EndSelect
+@eval exp="f.branch=10"
+Left[c]
+@SL_Join num=0
+*SLP_0_1
+@SL_EndSelect
+@eval exp="f.branch=20"
+Right[c]
+@SL_Join num=0
+*ENDSLP_0
+Joined[c]
+@SC_EndProcess
+"#,
+    );
+    std::fs::write(
+        assets.path().join("data.xp3"),
+        common::archive(
+            &[
+                ("ui/title/TI_base_0.webp", b"synthetic title"),
+                ("Init_VariableSTAND.ks", b"; synthetic metadata"),
+                (
+                    "Init_VariableADV.ks",
+                    b"tf.adv_NameMappings = %[\n\"Actor\" => \"Character\"\n];",
+                ),
+                (
+                    "DB_EV.ks",
+                    br#"lf.EV_EventListInfo = [
+ ['intro',0,'End',-1,[-1,0],'Begin'],
+ ['late',2,-1,'End',[-1,-1],'Finish']
+];
+lf.EV_SelectListInfo = [
+ ['intro',['late','late'],[-1,-1],[1,1],['Left','Right']]
+];"#,
+                ),
+                (
+                    "intro.ks",
+                    br#"
+@SL_StartSelect num=0
+@s
+*SLP_0_0
+@SL_EndSelect
+@eval exp="f.branch=10"
+Left[c]
+@SL_Join num=0
+*SLP_0_1
+@SL_EndSelect
+@eval exp="f.branch=20"
+Right[c]
+@SL_Join num=0
+*ENDSLP_0
+Joined[c]
+@SC_EndProcess
+"#,
+                ),
+                ("late.ks", b"Later[c]\n@SC_EndProcess"),
+            ],
+            true,
+            true,
+            0,
+            false,
+        ),
+    )
+    .unwrap();
+    let saves = tempfile::tempdir().unwrap();
+    let resource = CString::new(assets.path().to_str().unwrap()).unwrap();
+    let storage = CString::new(saves.path().to_str().unwrap()).unwrap();
+    let action =
+        |host, command: &str| unsafe { kr_action(host, CString::new(command).unwrap().as_ptr()) };
+    unsafe {
+        let host = kr_open(resource.as_ptr(), storage.as_ptr());
+        assert!(!host.is_null());
+        assert_eq!(action(host, "new"), 1);
+        assert_eq!(action(host, "save:9"), 1);
+        let anchored = std::fs::read(saves.path().join("slot-9.json")).unwrap();
+        // Locked branch must fail before any autosave rewrite.
+        assert_eq!(action(host, "jump:choice:0:0"), 0);
+        assert_eq!(
+            std::fs::read(saves.path().join("slot-9.json")).unwrap(),
+            anchored
+        );
+        assert_eq!(action(host, "jump:event:99"), 0);
+        assert_eq!(
+            std::fs::read(saves.path().join("slot-9.json")).unwrap(),
+            anchored
+        );
+        kr_close(host);
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[test]
 fn ffi_load_never_accepts_silent_loss_of_full_state_or_mutates_live_game_on_failure() {
     use koikari_reborn::{ffi::*, story::Engine, xp3::Store};
     use std::{

@@ -390,8 +390,10 @@ pub unsafe extern "C" fn kr_action(handle: *mut Host, action: *const c_char) -> 
             }
             "jump" => {
                 // "event:{index}" or "choice:{selection}:{choice}" — enter the
-                // story tree at an unlocked node. Snapshot the live state into
-                // the autosave slot first so the player can step back out.
+                // story tree at an unlocked node. Validate before any autosave
+                // write so a locked target cannot clobber slot 9; the recovery
+                // snapshot is only for mid-jump mutation failure, and a
+                // successful jump lets Swift update autosave to the new page.
                 let spec = value.ok_or("missing jump target")?;
                 let target = if let Some(index) = spec.strip_prefix("event:") {
                     crate::events::FlowTarget::Event(
@@ -406,8 +408,15 @@ pub unsafe extern "C" fn kr_action(handle: *mut Host, action: *const c_char) -> 
                 } else {
                     return Err("unknown jump target".into());
                 };
-                if !(h.engine.state.title || h.engine.state.finished || h.engine.state.flow.replay)
+                h.engine.ensure_jump_allowed(target)?;
+                // Title / finished / replay / blocked: do not persist a recovery
+                // snapshot. Blocked states especially must not land in slot 9.
+                if !(h.engine.state.title
+                    || h.engine.state.finished
+                    || h.engine.state.flow.replay
+                    || h.engine.state.blocked.is_some())
                 {
+                    h.sync_progress(false)?;
                     save::write_with_rollback(
                         &h.saves,
                         9,

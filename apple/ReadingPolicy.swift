@@ -103,6 +103,70 @@ enum FastForwardPolicy {
   }
 }
 
+/// Route-paged manual saves. Occupied slots stay on the page of the route
+/// recorded inside the file; empty slots are shared capacity and only appear on
+/// the route currently being played while saving, so heroine-route progress can
+/// still claim a free slot without scattering onto another line's page.
+///
+/// When every manual slot is already filled and none belongs to the current
+/// route, save mode may claim a foreign occupied slot: overwriting moves that
+/// slot onto the current route page. This is the only escape hatch so a line
+/// cannot be left with nowhere to save.
+enum SavePagePolicy {
+  /// Manual-slot occupancy used to decide whether foreign overwrites are open.
+  struct Occupancy: Equatable {
+    var exists: Bool
+    var recordedPage: Int
+  }
+
+  /// True when the current route has neither an empty slot nor one of its own
+  /// occupied slots to overwrite — i.e. the page would otherwise be unwritable.
+  static func needsForeignOverwrite(
+    manual: [Occupancy], currentRoute: Int
+  ) -> Bool {
+    let hasEmpty = manual.contains { !$0.exists }
+    let hasOwn = manual.contains { $0.exists && $0.recordedPage == currentRoute }
+    return !hasEmpty && !hasOwn
+  }
+
+  /// Whether a manual slot belongs in the list for `selectedPage`.
+  static func appearsOnPage(
+    exists: Bool, recordedPage: Int, selectedPage: Int, currentRoute: Int,
+    saving: Bool, allowForeignOverwrite: Bool = false
+  ) -> Bool {
+    if saving && !exists {
+      return selectedPage == currentRoute
+    }
+    // Starved save mode lists foreign occupied slots on the pinned current page
+    // so the player can claim one; load mode and normal save mode keep paging.
+    if saving && allowForeignOverwrite && exists && recordedPage != currentRoute {
+      return selectedPage == currentRoute
+    }
+    return recordedPage == selectedPage
+  }
+
+  /// Whether the Save control may target this manual slot for `currentRoute`.
+  /// Empty and same-route slots are always writable while pinned; foreign
+  /// occupied slots only when capacity is exhausted.
+  static func canReceiveSave(
+    exists: Bool, recordedPage: Int, currentRoute: Int,
+    allowForeignOverwrite: Bool = false
+  ) -> Bool {
+    if !exists || recordedPage == currentRoute { return true }
+    return allowForeignOverwrite
+  }
+
+  /// True when this occupied slot is being claimed from another route.
+  static func isForeignClaim(
+    exists: Bool, recordedPage: Int, currentRoute: Int, allowForeignOverwrite: Bool
+  ) -> Bool {
+    exists && recordedPage != currentRoute && allowForeignOverwrite
+      && canReceiveSave(
+        exists: exists, recordedPage: recordedPage, currentRoute: currentRoute,
+        allowForeignOverwrite: allowForeignOverwrite)
+  }
+}
+
 /// Auto-advance pacing. The configured delay is applied after the current page
 /// is fully revealed (and its voice finished). It is a pure dwell time, unlike
 /// fast-forward which speeds through pages.
